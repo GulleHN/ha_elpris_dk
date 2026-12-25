@@ -1,0 +1,11 @@
+{
+  "domain": "elpris_dk",
+  "name": "Elpris DK (Historisk)",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://api.energidataservice.dk",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}

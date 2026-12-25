@@ -1,0 +1,3 @@
+recalculate:
+  name: Beregn elpriser igen
+  description: Genberegner historiske timepriser fra den konfigurerede kilde.
