@@ -15,6 +15,7 @@ sys.modules["custom_components.elpris_dk"] = package
 from custom_components.elpris_dk.pricing import (
     _fetch_eds,
     calculate_hour_cost,
+    fetch_hourly_spot_prices,
     get_active_contract,
     get_elafgift_excl_vat,
 )
@@ -113,3 +114,29 @@ def test_fetch_eds_retries_rate_limit_and_honors_retry_after(monkeypatch):
 
     assert records == [{"value": 42}]
     assert delays == [3.0]
+
+
+def test_fetch_hourly_spot_prices_uses_larger_api_chunks(monkeypatch):
+    requests = []
+
+    async def fake_fetch(_session, dataset, params):
+        requests.append((dataset, params))
+        return []
+
+    monkeypatch.setattr(pricing, "_fetch_eds", fake_fetch)
+    prices = asyncio.run(
+        fetch_hourly_spot_prices(
+            None,
+            datetime(2023, 1, 1, tzinfo=timezone.utc),
+            datetime(2025, 12, 1, tzinfo=timezone.utc),
+            "DK1",
+        )
+    )
+
+    assert prices == {}
+    assert [dataset for dataset, _params in requests] == [
+        "Elspotprices",
+        "Elspotprices",
+        "Elspotprices",
+        "DayAheadPrices",
+    ]

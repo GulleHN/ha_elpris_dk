@@ -107,7 +107,7 @@ async def fetch_hourly_spot_prices(
         cur = start_utc
         stop = min(end_utc, DAY_AHEAD_CUTOFF)
         while cur < stop:
-            chunk_end = min(cur + timedelta(days=90), stop)
+            chunk_end = min(cur + timedelta(days=365), stop)
             records = await _fetch_eds(
                 session,
                 "Elspotprices",
@@ -135,7 +135,7 @@ async def fetch_hourly_spot_prices(
         cur = max(start_utc, DAY_AHEAD_CUTOFF)
         hourly_buckets: dict[datetime, list[float]] = defaultdict(list)
         while cur < end_utc:
-            chunk_end = min(cur + timedelta(days=30), end_utc)
+            chunk_end = min(cur + timedelta(days=90), end_utc)
             records = await _fetch_eds(
                 session,
                 "DayAheadPrices",
