@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import types
 from datetime import datetime, timezone
@@ -12,10 +13,12 @@ package.__path__ = [
 sys.modules["custom_components.elpris_dk"] = package
 
 from custom_components.elpris_dk.pricing import (
+    _fetch_eds,
     calculate_hour_cost,
     get_active_contract,
     get_elafgift_excl_vat,
 )
+from custom_components.elpris_dk import pricing
 
 
 def test_elafgift_changes_by_year():
@@ -69,3 +72,44 @@ def test_calculate_hour_cost_with_variable_spot_price():
         dt_utc, 1.0, 1.0, grid_rows, tso_rows, contracts
     )
     assert cost > 1.0
+
+
+def test_fetch_eds_retries_rate_limit_and_honors_retry_after(monkeypatch):
+    class Response:
+        def __init__(self, status, headers=None):
+            self.status = status
+            self.headers = headers or {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise AssertionError(f"Unexpected HTTP status: {self.status}")
+
+        async def json(self):
+            return {"records": [{"value": 42}]}
+
+    class Session:
+        def __init__(self):
+            self.responses = [
+                Response(429, {"Retry-After": "3"}),
+                Response(200),
+            ]
+
+        def get(self, *_args, **_kwargs):
+            return self.responses.pop(0)
+
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(pricing.asyncio, "sleep", fake_sleep)
+    records = asyncio.run(_fetch_eds(Session(), "DayAheadPrices", {}))
+
+    assert records == [{"value": 42}]
+    assert delays == [3.0]

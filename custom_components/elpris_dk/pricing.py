@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -14,6 +16,24 @@ _LOGGER = logging.getLogger(__name__)
 DK_TZ = ZoneInfo("Europe/Copenhagen")
 EDS_BASE = "https://api.energidataservice.dk/dataset"
 DAY_AHEAD_CUTOFF = datetime(2025, 10, 1, 0, 0, tzinfo=timezone.utc)
+EDS_MAX_RETRIES = 4
+
+
+def _retry_delay(retry_after: str | None, retry_number: int) -> float:
+    if retry_after:
+        try:
+            return max(0.0, float(retry_after))
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                return max(
+                    0.0, (retry_at - datetime.now(timezone.utc)).total_seconds()
+                )
+            except (TypeError, ValueError, OverflowError):
+                pass
+    return float(2**retry_number)
 
 
 def get_elafgift_excl_vat(dt_dk: datetime) -> float:
@@ -44,12 +64,33 @@ async def _fetch_eds(
     session: aiohttp.ClientSession, dataset: str, params: dict
 ) -> list[dict]:
     url = f"{EDS_BASE}/{dataset}"
-    async with session.get(
-        url, params=params, timeout=aiohttp.ClientTimeout(total=30)
-    ) as response:
-        response.raise_for_status()
-        data = await response.json()
-        return data.get("records", [])
+    for retry_number in range(EDS_MAX_RETRIES + 1):
+        async with session.get(
+            url, params=params, timeout=aiohttp.ClientTimeout(total=30)
+        ) as response:
+            if response.status != 429:
+                response.raise_for_status()
+                data = await response.json()
+                return data.get("records", [])
+
+            if retry_number == EDS_MAX_RETRIES:
+                response.raise_for_status()
+
+            delay = _retry_delay(
+                response.headers.get("Retry-After"), retry_number
+            )
+
+        _LOGGER.warning(
+            "Energi Data Service rate-limited %s; retrying in %.1f seconds "
+            "(attempt %d/%d)",
+            dataset,
+            delay,
+            retry_number + 1,
+            EDS_MAX_RETRIES,
+        )
+        await asyncio.sleep(delay)
+
+    raise RuntimeError("Uventet afslutning af Energi Data Service retry-loop")
 
 
 async def fetch_hourly_spot_prices(
